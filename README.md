@@ -201,9 +201,11 @@ SHA-256 `2ccfd87a50d78654ed46c3ea76902005eb261ac9511eb78cf1155a396b0b903a`）。
 ## 开发与测试
 
 ```bash
-python -m pip install jsonschema      # 已装可跳过
+python -m pip install -e .            # 在仓库根目录；会一并装上 jsonschema
 python -m unittest discover -s tests  # 在仓库根目录
 ```
+
+用例导入的是已安装的那份 `boardhid`，不是仓库里的 `src/` 目录：不先安装就直接运行会找不到模块；改了源码要重新安装才能测到，可编辑安装不需要。
 
 - `BOARDHID_BENCH=1`：额外启用向真实桌面注入输入的用例（恰两件事：一对互相
   抵消的 ±2 px 相对鼠标移动、一次 F24 键击）。默认不设，桌面用例跳过。
