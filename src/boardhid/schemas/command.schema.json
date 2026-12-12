@@ -1,0 +1,343 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cardputer Adv cmd v1",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "kind": {
+      "const": "cmd"
+    },
+    "session": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "epoch": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "ticket": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "ticket_age_limit_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 250
+    },
+    "op": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/key_tap"
+        },
+        {
+          "$ref": "#/$defs/key_down"
+        },
+        {
+          "$ref": "#/$defs/key_up"
+        },
+        {
+          "$ref": "#/$defs/combo"
+        },
+        {
+          "$ref": "#/$defs/mouse_move"
+        },
+        {
+          "$ref": "#/$defs/mouse_wheel"
+        },
+        {
+          "$ref": "#/$defs/mouse_click"
+        },
+        {
+          "$ref": "#/$defs/mouse_down"
+        },
+        {
+          "$ref": "#/$defs/mouse_up"
+        },
+        {
+          "$ref": "#/$defs/release_all"
+        }
+      ]
+    }
+  },
+  "required": [
+    "v",
+    "kind",
+    "session",
+    "epoch",
+    "seq",
+    "ticket",
+    "ticket_age_limit_ms",
+    "op"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "key_tap": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "key_tap"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 4,
+              "maximum": 115
+            },
+            {
+              "type": "integer",
+              "minimum": 224,
+              "maximum": 231
+            }
+          ]
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "type",
+        "key",
+        "duration_ms"
+      ],
+      "additionalProperties": false
+    },
+    "key_down": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "key_down"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 4,
+              "maximum": 115
+            },
+            {
+              "type": "integer",
+              "minimum": 224,
+              "maximum": 231
+            }
+          ]
+        },
+        "max_hold_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "type",
+        "key",
+        "max_hold_ms"
+      ],
+      "additionalProperties": false
+    },
+    "key_up": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "key_up"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 4,
+              "maximum": 115
+            },
+            {
+              "type": "integer",
+              "minimum": 224,
+              "maximum": 231
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "combo": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "combo"
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 4,
+                "maximum": 115
+              },
+              {
+                "type": "integer",
+                "minimum": 224,
+                "maximum": 231
+              }
+            ]
+          },
+          "uniqueItems": true,
+          "minItems": 2,
+          "maxItems": 4
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "type",
+        "keys",
+        "duration_ms"
+      ],
+      "additionalProperties": false
+    },
+    "mouse_move": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "mouse_move"
+        },
+        "dx": {
+          "type": "integer",
+          "minimum": -127,
+          "maximum": 127
+        },
+        "dy": {
+          "type": "integer",
+          "minimum": -127,
+          "maximum": 127
+        }
+      },
+      "required": [
+        "type",
+        "dx",
+        "dy"
+      ],
+      "additionalProperties": false
+    },
+    "mouse_wheel": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "mouse_wheel"
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": -8,
+          "maximum": 8
+        }
+      },
+      "required": [
+        "type",
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "mouse_click": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "mouse_click"
+        },
+        "button": {
+          "enum": [
+            "left",
+            "right",
+            "middle"
+          ]
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "type",
+        "button",
+        "duration_ms"
+      ],
+      "additionalProperties": false
+    },
+    "mouse_down": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "mouse_down"
+        },
+        "button": {
+          "enum": [
+            "left",
+            "right",
+            "middle"
+          ]
+        },
+        "max_hold_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "type",
+        "button",
+        "max_hold_ms"
+      ],
+      "additionalProperties": false
+    },
+    "mouse_up": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "mouse_up"
+        },
+        "button": {
+          "enum": [
+            "left",
+            "right",
+            "middle"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "button"
+      ],
+      "additionalProperties": false
+    },
+    "release_all": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "release_all"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

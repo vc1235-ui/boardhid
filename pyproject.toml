@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "boardhid"
+version = "0.1.0"
+description = "Host-side driver for the Cardputer Adv board (USB keyboard/mouse over the wire)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "vc1235-ui"}]
+requires-python = ">=3.12"
+dependencies = ["jsonschema>=4.18"]
+
+[project.urls]
+Homepage = "https://github.com/vc1235-ui/boardhid"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+boardhid = ["schemas/*.json"]
