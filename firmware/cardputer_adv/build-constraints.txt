@@ -1,0 +1,2 @@
+# Match the esptool version packaged by the pinned pioarduino platform.
+esptool==5.3.0

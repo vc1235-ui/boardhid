@@ -3,3 +3,8 @@ __pycache__/
 build/
 dist/
 .venv/
+
+# Local Adv builds and board pairing configuration
+/.pytest_cache/
+.pio/
+/firmware/cardputer_adv/src/secrets.h

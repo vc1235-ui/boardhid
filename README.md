@@ -23,6 +23,9 @@ Python 上可以 `import boardhid`，`devices()` 返回空，`RawInputMonitor.st
 抛 `OSError`；`sendinput` 没有守卫，导入不受影响，但在非 Windows 上调用会因
 `ctypes.windll` 不存在抛 `AttributeError`（沿用抽离前的实现，不加守卫）。
 
+
+固件源码维护入口：[Cardputer Adv 固件、构建和离线测试](firmware/cardputer_adv/README.md)。
+
 ## 安装
 
 ```bash
