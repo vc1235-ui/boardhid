@@ -36,8 +36,9 @@ RIM_TYPEMOUSE, RIM_TYPEKEYBOARD, RIM_TYPEHID = 0, 1, 2
 RI_KEY_BREAK, RI_KEY_E0 = 1, 2
 RI_MOUSE_WHEEL = 0x0400
 MOUSE_MOVE_ABSOLUTE = 0x0001
-BUTTONS = {  # button-down bit -> name. The up bit is the down bit shifted left once.
-    0x0001: "left", 0x0002: "right", 0x0004: "middle", 0x0040: "button4", 0x0080: "button5",
+BUTTONS = {  # button-down bit (winuser.h RI_MOUSE_*_BUTTON_DOWN) -> name. The up bit
+    # is the down bit shifted left once, so 0x0002 is LEFT up, never right down.
+    0x0001: "left", 0x0004: "right", 0x0010: "middle", 0x0040: "button4", 0x0100: "button5",
 }
 
 BOARD_MATCH = "VID_303A&PID_1001"  # the board's USB interface paths (see devices())

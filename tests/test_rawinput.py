@@ -81,6 +81,20 @@ class RimTypeConstantsTest(unittest.TestCase):
         self.assertEqual(R.RIM_TYPEHID, 2)
 
 
+class MouseButtonConstantsTest(unittest.TestCase):
+    def test_values_are_the_winuser_h_ones(self):
+        # winuser.h: RI_MOUSE_{LEFT,RIGHT,MIDDLE}_BUTTON_DOWN = 0x0001/0x0004/0x0010,
+        # RI_MOUSE_BUTTON_4_DOWN = 0x0040, RI_MOUSE_BUTTON_5_DOWN = 0x0100, and each up
+        # bit is its down bit << 1. The first table listed 0x0002 (LEFT up) as right
+        # down, so every left release was also tallied as a press: the real board's one
+        # press counted as two in bench --board (passive observation, 2026-12-12).
+        self.assertEqual(R.BUTTONS, {0x0001: "left", 0x0004: "right", 0x0010: "middle",
+                                     0x0040: "button4", 0x0100: "button5"})
+
+    def test_no_up_bit_reads_as_another_buttons_down_bit(self):
+        self.assertFalse({bit << 1 for bit in R.BUTTONS} & set(R.BUTTONS))
+
+
 class PlatformTest(unittest.TestCase):
     # importing boardhid.rawinput at module load already proved the import itself never raises
     def test_off_platform_paths_stay_inert(self):
