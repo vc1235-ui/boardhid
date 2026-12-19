@@ -751,7 +751,7 @@ class RawInputMessageTest(unittest.TestCase):
         monitor._on_message(None, WM_INPUT, 0, 0)
         events = monitor.poll()
         self.assertEqual([(e.kind, e.target, e.source) for e in events],
-                         [("key_up", "key:4", "board")])
+                         [("key_up", "key:4", "operator")])
 
 
 # ---------------------------------------------------------------- 性质测试 ----

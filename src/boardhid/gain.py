@@ -57,10 +57,9 @@ def wait_cursor_quiet(cursor_pos, settle_ms, guard=None, timeout_ms=5000):
 
 def check_operator(monitor, silent_limit_ms=500):
     """The monitor side of the gain guard, shared by the quiet waits and the ack
-    wait: OperatorTakeover on any foreign input (is_foreign_input: operator or
-    injected events, and keyboard events from the board's own interfaces - a
-    human typing on the board must abort the measurement; board mouse events are
-    the measurement itself and pass), RuntimeError when the monitor thread is
+    wait: OperatorTakeover on any foreign input (see is_foreign_input, which
+    also permits board mouse and explicitly confirmed Adv keyboard events),
+    RuntimeError when the monitor thread is
     dead or unanswerably silent. The gateway/ticket side of the guard stays with
     the caller (it needs the gateway object)."""
     if monitor.error is not None:

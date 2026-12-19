@@ -53,14 +53,14 @@ python -m pip install git+https://github.com/vc1235-ui/boardhid.git   # 需要 P
 
 ```python
 from boardhid import (AliveMonitor, BOARD_MATCH, Clock, Gateway,
-                      RawInputMonitor, TlsListenerTransport)
+                      RawInputMonitor, TlsListenerTransport, is_foreign_input)
 
 PAIRING_DIR = ...  # wow-ai-assistant 的 `python -m tools.pair` 生成的目录（pairing.json 所在处）
 
 transport = TlsListenerTransport(PAIRING_DIR)   # ← 真板专用：host/port 取自 pairing.json
 gateway = Gateway(Clock(), transport, device_id="adv-A", enabled=True)
 raw_monitor = RawInputMonitor(BOARD_MATCH)      # ← 真板专用：板卡需插在 USB 上
-monitor = AliveMonitor(raw_monitor)             # 停机守卫：死/哑监视器与外来输入都抛异常
+monitor = AliveMonitor(raw_monitor)             # 停机守卫：监视器失效时抛异常
 
 class Sink:
     def receive(self, line):
@@ -78,7 +78,8 @@ while gateway.armed and not gateway.stopped:    # 周期性驱动：
     transport.pump()                            #   板卡行 -> gateway
     for event in gateway.poll():                #   armed/ack/stopped 与超时事件
         ...
-    monitor.poll()                              #   外来输入或死/哑监视器 -> 异常，立即停机
+    if any(is_foreign_input(event) for event in monitor.poll()):
+        break                                   # 外来输入：停止发命令并收权
     seq = gateway.send({"type": "mouse_move", "dx": 10, "dy": 0}, budget_ms=100)
     ...
 
@@ -168,11 +169,11 @@ bounds=None, margin_px=40)` 用于实测指针增益：板卡发的是相对移�
   再读。同一个实例只能 `start()` 一次（再调用抛 `RuntimeError`），要重新监视就
   新建实例；`stop()` 会等监视线程结束（5 秒上限，超时记在 `error` 里），1 秒内
   等不到心跳时 `start()` 先收回线程再抛 `TimeoutError`。"哪些事件必须让运行停下"的判断在包里只有一份：
-  `rawinput.is_foreign_input`——`operator`/`injected` 来源的任何事件，以及板卡
-  来源的键盘事件（主机今天只发鼠标命令，板卡上的按键只能是人敲的）。链路侧由
-  `AliveMonitor` 执行（死/哑监视器与板卡键盘事件抛 `OSError`；板卡鼠标事件记入
-  `.board_events` 后原样放行），增益测量侧由 `gain.check_operator` 用同一判断
-  抛 `OperatorTakeover`（板卡鼠标事件是测量本身，照旧放行）。
+  `rawinput.is_foreign_input`：操作者输入、软件注入和未确认来源的板卡键盘事件
+  都必须收权；板卡鼠标和显式绑定的 Adv 键盘事件除外。`AliveMonitor` 在监视器
+  失效时抛 `OSError`，将可信板卡事件计入 `.board_events`；主循环用同一判断
+  检查返回事件。增益测量由 `gain.check_operator` 检查，遇到外来输入抛
+  `OperatorTakeover`。
 
 ## 配对材料
 
@@ -221,10 +222,9 @@ python -m unittest discover -s tests  # 在仓库根目录
 2. 板卡的触摸板鼠标事件与板卡自己的动作来自同一设备，Raw Input 分辨不出
    操作者是否直接碰了板卡。
 3. TLS 连接上一个线程读、另一个线程写，照上游参考实现的用法。
-4. 板卡物理键盘的事件目前一律不是我们发出的（本包今天只发鼠标命令），出现
-   即应视为操作者在板卡上。如果以后主机要发按键命令，必须先改这条判断
-   （`rawinput.is_foreign_input`，届时要把板卡自己执行的按键和在途命令对上），
-   否则板卡自己的按键会被当成有人在板子上操作而停机。
+4. 默认只允许板卡鼠标事件通过接管判断。仅当确认 Adv 的物理按键不会映射到
+   Windows USB HID 键盘时，才可显式绑定该 Adv 的单个 USB 键盘接口；其他
+   设备的键盘输入或无法确认来源的键盘输入仍触发操作者接管。
 5. 指针增益随步长变化，以 `measure_gain` 实测为准；上游参考值约 1.45-1.56 倍，
    但本包没有在真板上测过。
 6. 验证状态：板卡链路（拨入、hello、心跳、arm、stop）用这个包在真板上验证过；
@@ -244,3 +244,13 @@ python -m unittest discover -s tests  # 在仓库根目录
 
 MIT：任何人可以自由使用、修改、再分发本项目，条件是保留版权声明与许可声明。
 包内的协议 schema 副本同样按 MIT 随包分发。板卡固件不在本包里，属于上游项目（见“来源”）。
+
+### Adv USB 键盘（显式启用）
+
+默认只把板卡鼠标认作自身输出，键盘仍会触发接管。若你的 Adv 固件只会把通过配对网络收到的键盘命令送到 USB、板载实体键不映射到电脑，可在 Windows 运行 `python -m boardhid.rawinput --show-paths`，核实标有 `keyboard` 的 Adv 键盘完整接口路径，然后由调用方配置：
+
+```python
+raw_monitor = RawInputMonitor(BOARD_MATCH, board_keyboard_path=verified_keyboard_path)
+```
+
+不要填写 VID/PID 或路径前缀。启动要求完整路径唯一匹配键盘接口；无匹配或有歧义时拒绝启动。与绑定不一致或没有设备路径的键盘事件仍由操作者接管。绑定键盘拔出会停止运行，重新接入后须重新核实路径并重新启动。

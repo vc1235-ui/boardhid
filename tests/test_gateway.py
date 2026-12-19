@@ -14,7 +14,7 @@ from boardhid import gateway as gateway_module
 from boardhid.clock import Clock, VirtualClock
 from boardhid.gateway import Gateway, load_cmd_validator
 from boardhid.boards import VirtualBoard
-from boardhid.rawinput import AliveMonitor
+from boardhid.rawinput import AliveMonitor, is_foreign_input
 from boardhid.transport import (InProcessTransport, LINE_LIMIT, TcpTransport, encode_line,
                             serve_board, ssl_client_context, ssl_server_context,
                             WRITE_BUFFER_CAP)
@@ -1394,7 +1394,8 @@ class ReadmeMinimalUsageTest(unittest.TestCase):
             if not gateway.armed or gateway.stopped:
                 break
             transport.pump()                      # README: transport.pump()
-            monitor.poll()                        # README: monitor.poll()（外来输入 -> 异常停机）
+            if any(is_foreign_input(event) for event in monitor.poll()):
+                break
             for event in gateway.poll():          # README: for event in gateway.poll(): ...
                 if event.get("kind") == "ack" and event.get("seq") == seq:
                     phases.append(event["phase"])

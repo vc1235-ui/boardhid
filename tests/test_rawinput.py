@@ -238,7 +238,7 @@ class LiveMonitorTest(unittest.TestCase):
         seen, taps = self._collect(lambda e: e.target == "key:115", 2)
         self.assertEqual([t.kind for t in taps[:2]], ["key_down", "key_up"], [e.as_report() for e in seen])
         for tap in taps[:2]:
-            self.assertEqual((tap.device, tap.source), ("", "test-bench"), tap.as_report())
+            self.assertEqual((tap.device, tap.source), ("", "operator"), tap.as_report())
         print(f"[live] monitor saw the F24 tap: {[t.as_report() for t in taps[:2]]}")
 
 

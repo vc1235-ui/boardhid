@@ -25,6 +25,8 @@ from ctypes import wintypes
 from dataclasses import dataclass
 
 WM_INPUT, WM_CLOSE, WM_DESTROY = 0x00FF, 0x0010, 0x0002
+WM_INPUT_DEVICE_CHANGE, GIDC_REMOVAL = 0x00FE, 2
+RIDEV_DEVNOTIFY = 0x00002000
 RIDEV_INPUTSINK = 0x00000100
 RID_INPUT = 0x10000003
 RIDI_DEVICENAME = 0x20000007
@@ -81,18 +83,18 @@ def classify(device: str, board_match: str, injected: str) -> str:
 
 
 def is_foreign_input(event) -> bool:
-    """True when this event must stop the run: any operator- or injected-source
-    event, and keyboard events from the board's own interfaces (the host only
-    ever sends mouse ops, so a board key event can only be a human typing on
-    the board's physical keyboard). Board-sourced mouse events are the board's
-    own hand and are not foreign. The one policy AliveMonitor and
-    gain.check_operator both read."""
+    """Identify operator or injected input, including unconfirmed board keys.
+
+    Board mouse events and keys from the explicitly bound Adv interface
+    are not foreign. Callers must stop on any event this predicate identifies.
+    """
     source = getattr(event, "source", None)
     if source in ("operator", "injected"):
         return True
     if source == "board":
         kind = getattr(event, "kind", None)
-        return isinstance(kind, str) and kind.startswith("key_")
+        return (isinstance(kind, str) and kind.startswith("key_")
+                and getattr(event, "confirmed_board_keyboard", False) is not True)
     return False
 
 
@@ -155,6 +157,8 @@ class RawInputEvent:
     steps: int = 0
     source: str = "operator"  # classify()'s verdict; absolute mouse packets are always "operator"
 
+    confirmed_board_keyboard: bool = False
+
     def as_report(self) -> dict:
         return {"t_ms": self.at_ms, "device": self.device, "kind": self.kind, "target": self.target,
                 "dx": self.dx, "dy": self.dy, "steps": self.steps, "source": self.source}
@@ -199,33 +203,49 @@ class _Api:
         """The interface path of a device, or "" for injected input (it carries no device handle).
         pcbSize counts characters for RIDI_DEVICENAME, not bytes."""
         size = wintypes.UINT(0)
-        self.user32.GetRawInputDeviceInfoW(handle, RIDI_DEVICENAME, None, ctypes.byref(size))
-        if not size.value:
+        result = self.user32.GetRawInputDeviceInfoW(handle, RIDI_DEVICENAME, None, ctypes.byref(size))
+        if result < 0 or not size.value:
             return ""
         buffer = ctypes.create_unicode_buffer(size.value + 1)
-        self.user32.GetRawInputDeviceInfoW(handle, RIDI_DEVICENAME, buffer, ctypes.byref(size))
-        return buffer.value
+        result = self.user32.GetRawInputDeviceInfoW(handle, RIDI_DEVICENAME, buffer, ctypes.byref(size))
+        return buffer.value if result >= 0 else ""
 
 
-def devices() -> list[tuple[str, str]]:
-    """Every keyboard and mouse Windows knows, as (interface path, short name). Empty off Windows."""
+def _keyboard_mouse_interfaces():
     if not _AVAILABLE:
         return []
     try:
         api = _Api()
     except (OSError, AttributeError):
         return []
+    return [(kind, path) for _, kind, path in _device_interfaces(api)
+            if kind in (RIM_TYPEMOUSE, RIM_TYPEKEYBOARD)]
+
+
+def devices() -> list[tuple[str, str]]:
+    """Every keyboard and mouse Windows knows, as (interface path, short name). Empty off Windows."""
+    return [(path, short_name(path)) for _, path in _keyboard_mouse_interfaces()]
+
+
+def _device_interfaces(api):
     count = wintypes.UINT(0)
-    api.user32.GetRawInputDeviceList(None, ctypes.byref(count), ctypes.sizeof(RAWINPUTDEVICELIST))
+    if api.user32.GetRawInputDeviceList(None, ctypes.byref(count), ctypes.sizeof(RAWINPUTDEVICELIST)) < 0:
+        return []
     listing = (RAWINPUTDEVICELIST * count.value)()
-    api.user32.GetRawInputDeviceList(listing, ctypes.byref(count), ctypes.sizeof(RAWINPUTDEVICELIST))
-    found = []
-    for entry in listing:
-        if entry.dwType not in (RIM_TYPEMOUSE, RIM_TYPEKEYBOARD):  # HID-only devices are neither
-            continue
-        path = api.device_name(entry.hDevice)
-        found.append((path, short_name(path)))
-    return found
+    result = api.user32.GetRawInputDeviceList(listing, ctypes.byref(count), ctypes.sizeof(RAWINPUTDEVICELIST))
+    if result < 0 or result > len(listing):
+        return []
+    return [(entry.hDevice, entry.dwType, api.device_name(entry.hDevice))
+            for entry in listing[:result]]
+
+
+def _bind_keyboard(path, board_match, interfaces):
+    matches = [handle for handle, kind, candidate in interfaces
+               if handle and kind == RIM_TYPEKEYBOARD
+               and candidate.casefold() == path.casefold()]
+    if not board_match or board_match.casefold() not in path.casefold() or len(matches) != 1:
+        raise OSError("expected exactly one matching Adv keyboard interface; keyboard output unavailable")
+    return matches[0]
 
 
 _WINDOW_CLASS_IDS = itertools.count()  # one class per monitor: a window proc belongs to its class, not the window
@@ -243,9 +263,12 @@ class RawInputMonitor:
     upgrade only if monitors ever need to restart in place.
     """
 
-    def __init__(self, board_match: str, injected: str = "operator") -> None:
+    def __init__(self, board_match: str, injected: str = "operator", *,
+                 board_keyboard_path: str | None = None) -> None:
         self._board_match = board_match
         self._injected = injected
+        self._board_keyboard_path = board_keyboard_path
+        self._board_keyboard_handle = None
         self._events: queue.Queue[RawInputEvent] = queue.Queue()
         self.error: BaseException | None = None  # what killed the monitor thread, if anything
         self._ready = threading.Event()  # set once the window listens; also set when setup failed
@@ -348,9 +371,15 @@ class RawInputMonitor:
                 raise OSError(f"CreateWindowExW failed: {ctypes.get_last_error()}")
             self._window = window
             for usage in (0x02, 0x06):  # mouse and keyboard; INPUTSINK keeps them coming while another window is in front
-                request = RAWINPUTDEVICE(1, usage, RIDEV_INPUTSINK, window)
+                flags = RIDEV_INPUTSINK
+                if usage == 0x06 and self._board_keyboard_path is not None:
+                    flags |= RIDEV_DEVNOTIFY
+                request = RAWINPUTDEVICE(1, usage, flags, window)
                 if not user32.RegisterRawInputDevices(ctypes.byref(request), 1, ctypes.sizeof(RAWINPUTDEVICE)):
                     raise OSError(f"RegisterRawInputDevices failed for usage {usage}: {ctypes.get_last_error()}")
+            if self._board_keyboard_path is not None:
+                self._board_keyboard_handle = _bind_keyboard(
+                    self._board_keyboard_path, self._board_match, _device_interfaces(api))
             # A quiet machine sends no input for minutes. The timer keeps the loop waking up,
             # which is how silent_for_ms() can tell a quiet monitor from a dead one.
             if not user32.SetTimer(window, 1, 50, None):
@@ -383,6 +412,11 @@ class RawInputMonitor:
                 # and the loop (and thread) exit instead of blocking forever
                 self._api.user32.PostQuitMessage(0)
                 return self._api.user32.DefWindowProcW(window, message, wparam, lparam)
+            if message == WM_INPUT_DEVICE_CHANGE:
+                if wparam == GIDC_REMOVAL and lparam == self._board_keyboard_handle:
+                    self._board_keyboard_handle = None
+                    self.error = self.error or OSError("confirmed Adv keyboard disconnected; restart required")
+                return 0
             if message != WM_INPUT:
                 return self._api.user32.DefWindowProcW(window, message, wparam, lparam)
             self._handle_input(lparam)
@@ -398,6 +432,15 @@ class RawInputMonitor:
             except BaseException:  # even the fallback may be gone; 0 is WM_INPUT's normal return
                 return 0
 
+    def _keyboard_event(self, at_ms, handle, device, flags, usage):
+        confirmed = bool(handle and self._board_keyboard_handle == handle and device
+                         and self._board_keyboard_path
+                         and device.casefold() == self._board_keyboard_path.casefold())
+        return RawInputEvent(
+            at_ms, device, "key_up" if flags & RI_KEY_BREAK else "key_down",
+            f"key:{usage}" if usage is not None else "",
+            source="board" if confirmed else "operator", confirmed_board_keyboard=confirmed)
+
     def _handle_input(self, lparam):
         user32 = self._api.user32
         size = wintypes.UINT(0)
@@ -411,10 +454,9 @@ class RawInputMonitor:
         if raw.header.dwType == RIM_TYPEKEYBOARD:
             key = raw.data.keyboard
             usage = usage_of(key.VKey, bool(key.Flags & RI_KEY_E0))
-            if usage is not None and key.VKey != 0xFF:  # 0xFF is a marker Windows sends with some shifts
-                self._events.put(RawInputEvent(
-                    at_ms, device, "key_up" if key.Flags & RI_KEY_BREAK else "key_down", f"key:{usage}",
-                    source=classify(device, self._board_match, self._injected)))
+            if key.VKey != 0xFF:  # Windows' pseudo-key marker is not an input
+                self._events.put(self._keyboard_event(
+                    at_ms, raw.header.hDevice, device, key.Flags, usage))
         elif raw.header.dwType == RIM_TYPEMOUSE:
             mouse = raw.data.mouse
             # An absolute packet is never the board's relative stream (touch, remote desktop,
@@ -442,11 +484,11 @@ class RawInputMonitor:
 class AliveMonitor:
     """Fail-closed takeover-monitor wrapper: poll() raises while the monitor thread
     is dead or unanswerably silent, so the caller stops instead of running unwatched.
-    Board-sourced events are tallied in .board_events; events pass through unchanged
-    (normalise RawInputEvent via as_report() yourself) - except keyboard events from
-    the board's own interfaces: the host only ever sends mouse ops, so a board key
-    event can only be a human typing on the board's physical keyboard, and it stops
-    the run as operator takeover (is_foreign_input)."""
+    Board mouse and confirmed keyboard events are tallied in .board_events.
+    Legacy board-labeled keys without confirmation raise rather than passing
+    as board events. Other events pass through unchanged: the caller must
+    stop on foreign events returned by poll() (see is_foreign_input).
+    """
 
     def __init__(self, monitor, silent_limit_ms=SILENT_LIMIT_MS):
         self.monitor = monitor
@@ -465,7 +507,7 @@ class AliveMonitor:
         for event in events:
             source = getattr(event, "source", None)
             if source == "board":
-                if is_foreign_input(event):   # board key_*: a human on the board's keyboard
+                if is_foreign_input(event):   # legacy board key without confirmation
                     raise OSError(f"keyboard input from the board ({getattr(event, 'kind', '')} "
                                   f"{getattr(event, 'target', '')}) is not ours: "
                                   "treating it as operator takeover")
@@ -482,14 +524,17 @@ def _stdout_utf8():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m boardhid.rawinput", description=__doc__.splitlines()[0])
+    parser.add_argument("--show-paths", action="store_true", help="display full Windows interface paths")
     parser.add_argument("--board-match", default="VID_303A&PID_1001",
                         help="substring identifying the board's device interface paths")
     args = parser.parse_args(argv)
     _stdout_utf8()
-    listing = devices()
+    listing = _keyboard_mouse_interfaces()
     print(f"{len(listing)} keyboards/mice Windows knows; board match {args.board_match!r}")
-    for path, name in listing:
-        print(f"  {classify(path, args.board_match, 'operator'):<8} {name}")
+    for kind, path in listing:
+        label = "keyboard" if kind == RIM_TYPEKEYBOARD else "mouse"
+        detail = f"{label:<8} {path}" if args.show_paths else short_name(path)
+        print(f"  {classify(path, args.board_match, 'operator'):<8} {detail}")
 
 
 if __name__ == "__main__":  # what is attached and whose it is: python -m boardhid.rawinput
