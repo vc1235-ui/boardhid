@@ -7,6 +7,7 @@
 - 检出你要构建的 boardhid 提交。将配对工具生成的本地文件放到 `firmware/cardputer_adv/src/secrets.h`；现有配对材料可复用。
 - 只检查编译时可将同目录的 `secrets.example.h` 复制成 `secrets.h`。例子没有可用证书和密钥，不能用于连接或烧录。不要提交真实配置。
 - 从仓库根目录执行 `pio run -d firmware/cardputer_adv -e adv`。版本由该目录的 `platformio.ini` 锁定。产物在 `.pio/build/adv/` 下；命令只编译，不烧录。
+- Windows 注意（已踩两次）：中文代码页（GBK/cp936）控制台里把 pio 输出重定向（`>`、`*>` 或管道）会卡死——pio 改写了 click 的 echo，进度条字符 `░` 写 GBK 流抛 `UnicodeEncodeError`，烧录看似挂着不动。先设 `$env:PYTHONIOENCODING='utf-8'` 再重定向；交互式直跑不受影响。
 
 ## 离线测试
 
