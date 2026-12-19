@@ -450,9 +450,10 @@ void Board::flush(JsonDocument& doc, uint32_t at_ms, char* buffer, size_t size) 
 }
 
 void Board::report(uint32_t at_ms, ReportKind kind, const char* target, int64_t seq, bool forced, int16_t dx,
-                   int16_t dy, int16_t steps) {
+                   int16_t dy, int16_t steps, DisplayOp display) {
   Report report;
   report.at_ms = at_ms, report.kind = kind, report.seq = seq, report.forced = forced;
+  report.display = display;
   report.dx = dx, report.dy = dy, report.steps = steps;
   copy(report.target, sizeof(report.target), target);
   emit(report);
@@ -465,7 +466,8 @@ bool Board::execute(int64_t seq, JsonObjectConst op, uint32_t now_ms) {
   const char* type = op["type"].as<const char*>();
   int64_t number = 0, duration = 0;
   char target[MAX_TARGET];
-  if (!strcmp(type, "key_tap") || !strcmp(type, "combo")) {
+  const bool tap = !strcmp(type, "key_tap");
+  if (tap || !strcmp(type, "combo")) {
     int64_t keys[4] = {0, 0, 0, 0};
     size_t count = 1;
     whole_number(op["key"], 4, 231, keys[0]);
@@ -477,13 +479,14 @@ bool Board::execute(int64_t seq, JsonObjectConst op, uint32_t now_ms) {
     whole_number(op["duration_ms"], 1, 1000, duration);
     for (size_t i = 0; i < count; i++) {
       name_key(target, keys[i]);
-      press(target, seq, now_ms, static_cast<uint32_t>(duration), false);
+      press(target, seq, now_ms, static_cast<uint32_t>(duration), false, tap ? DisplayOp::Deferred : DisplayOp::Report);
     }
     for (size_t i = count; i-- > 0;) {  // released last key first; the first key's release completes the command
       name_key(target, keys[i]);
-      schedule(now_ms + static_cast<uint32_t>(duration), seq, target, false, i == 0);
+      schedule(now_ms + static_cast<uint32_t>(duration), seq, target, false, i == 0,
+               tap ? DisplayOp::Tap : DisplayOp::Report);
     }
-    if (!strcmp(type, "key_tap")) tap_count_++;
+    if (tap) tap_count_++;
     return false;
   }
   if (!strcmp(type, "key_down")) {
@@ -501,8 +504,8 @@ bool Board::execute(int64_t seq, JsonObjectConst op, uint32_t now_ms) {
   } else if (!strcmp(type, "mouse_click")) {
     name_button(target, op["button"].as<const char*>());
     whole_number(op["duration_ms"], 1, 1000, duration);
-    press(target, seq, now_ms, static_cast<uint32_t>(duration), false);
-    schedule(now_ms + static_cast<uint32_t>(duration), seq, target, false, true);
+    press(target, seq, now_ms, static_cast<uint32_t>(duration), false, DisplayOp::Deferred);
+    schedule(now_ms + static_cast<uint32_t>(duration), seq, target, false, true, DisplayOp::Click);
     click_count_++;
     return false;
   } else if (!strcmp(type, "mouse_up")) {
@@ -527,14 +530,14 @@ int Board::held_index(const char* name) const {
   return -1;
 }
 
-void Board::press(const char* name, int64_t seq, uint32_t now_ms, uint32_t hold_ms, bool deadline) {
+void Board::press(const char* name, int64_t seq, uint32_t now_ms, uint32_t hold_ms, bool deadline, DisplayOp display) {
   if (held_index(name) < 0) {  // a repeated down does not extend the old deadline
     copy(held_[held_count_].target, sizeof(held_[held_count_].target), name);
     held_[held_count_].seq = seq;
     held_count_++;
     if (deadline) schedule(now_ms + hold_ms, seq, name, true, false);
   }
-  report(now_ms, name[0] == 'k' ? ReportKind::KeyDown : ReportKind::MouseDown, name, seq, false, 0, 0, 0);
+  report(now_ms, name[0] == 'k' ? ReportKind::KeyDown : ReportKind::MouseDown, name, seq, false, 0, 0, 0, display);
 }
 
 void Board::let_go(const char* name, int64_t seq, uint32_t now_ms) {
@@ -546,7 +549,7 @@ void Board::let_go(const char* name, int64_t seq, uint32_t now_ms) {
   release(name, seq, now_ms, false);
 }
 
-void Board::release(const char* name, int64_t seq, uint32_t at_ms, bool forced) {
+void Board::release(const char* name, int64_t seq, uint32_t at_ms, bool forced, DisplayOp display) {
   char target[MAX_TARGET];  // name can point into held_, which the removal below moves
   copy(target, sizeof(target), name);
   int index = held_index(target);
@@ -554,7 +557,7 @@ void Board::release(const char* name, int64_t seq, uint32_t at_ms, bool forced) 
     for (size_t i = static_cast<size_t>(index); i + 1 < held_count_; i++) held_[i] = held_[i + 1];
     held_count_--;
   }
-  report(at_ms, target[0] == 'k' ? ReportKind::KeyUp : ReportKind::MouseUp, target, seq, forced, 0, 0, 0);
+  report(at_ms, target[0] == 'k' ? ReportKind::KeyUp : ReportKind::MouseUp, target, seq, forced, 0, 0, 0, display);
 }
 
 void Board::release_held(const int64_t* seq, uint32_t now_ms) {
@@ -567,15 +570,22 @@ void Board::release_held(const int64_t* seq, uint32_t now_ms) {
   timer_count_ = kept;
 }
 
-void Board::schedule(uint32_t at_ms, int64_t seq, const char* target, bool forced, bool completes) {
+void Board::schedule(uint32_t at_ms, int64_t seq, const char* target, bool forced, bool completes,
+                     DisplayOp display) {
   Timer& timer = timers_[timer_count_++];
   timer.at_ms = at_ms, timer.order = ++timer_order_, timer.seq = seq;
   copy(timer.target, sizeof(timer.target), target);
-  timer.forced = forced, timer.completes = completes;
+  timer.forced = forced, timer.completes = completes, timer.display = display;
 }
 
 void Board::fire(const Timer& timer) {
-  if (held_index(timer.target) >= 0) release(timer.target, timer.seq, timer.at_ms, timer.forced);
+  const int index = held_index(timer.target);
+  if (index >= 0) {
+    // A timer can release a target now held by another command. Keep the
+    // existing release and ack behavior, but do not label it a finished tap.
+    release(timer.target, timer.seq, timer.at_ms, timer.forced,
+            held_[index].seq == timer.seq ? timer.display : DisplayOp::Report);
+  }
   if (timer.completes) {
     if (result_of(timer.seq)) record_ack(timer.seq, "done", nullptr, timer.at_ms);
     else send_ack(timer.seq, "done", nullptr, timer.at_ms);  // newer commands pushed its result out; done is still owed

@@ -22,12 +22,15 @@ constexpr size_t MAX_ECHO = 96;     // bytes of a stop reason that stopped echoe
 
 enum class ReportKind : uint8_t { KeyDown, KeyUp, MouseDown, MouseUp, MouseMove, MouseWheel };
 
+enum class DisplayOp : uint8_t { Report, Deferred, Tap, Click };
+
 struct Report {
   uint32_t at_ms;
   ReportKind kind;
   int64_t seq;
   char target[MAX_TARGET];  // "" for a move or a wheel
   int16_t dx, dy, steps;
+  DisplayOp display;  // local screen metadata, not part of the protocol
   bool forced;  // released by a deadline, release_all or a stop rather than by its own up
 };
 
@@ -60,6 +63,7 @@ struct Timer {
   int64_t seq;
   char target[MAX_TARGET];  // "" for a timer that only completes its command
   bool forced;
+  DisplayOp display;
   bool completes;  // sends the done ACK for seq when it fires
 };
 
@@ -139,13 +143,15 @@ class Board {
   JsonObject envelope(JsonDocument& doc, const char* kind);
   void flush(JsonDocument& doc, uint32_t at_ms, char* buffer, size_t size);
   void emit(const Report& report) { sink_.output(report); }
-  void report(uint32_t at_ms, ReportKind kind, const char* target, int64_t seq, bool forced, int16_t dx, int16_t dy, int16_t steps);
+  void report(uint32_t at_ms, ReportKind kind, const char* target, int64_t seq, bool forced, int16_t dx, int16_t dy, int16_t steps,
+              DisplayOp display = DisplayOp::Report);
   bool execute(int64_t seq, JsonObjectConst op, uint32_t now_ms);  // returns whether the output flow is already over
-  void press(const char* name, int64_t seq, uint32_t now_ms, uint32_t hold_ms, bool deadline);
+  void press(const char* name, int64_t seq, uint32_t now_ms, uint32_t hold_ms, bool deadline, DisplayOp display = DisplayOp::Report);
   void let_go(const char* name, int64_t seq, uint32_t now_ms);
-  void release(const char* name, int64_t seq, uint32_t at_ms, bool forced);
+  void release(const char* name, int64_t seq, uint32_t at_ms, bool forced, DisplayOp display = DisplayOp::Report);
   void release_held(const int64_t* seq, uint32_t now_ms);
-  void schedule(uint32_t at_ms, int64_t seq, const char* target, bool forced, bool completes);
+  void schedule(uint32_t at_ms, int64_t seq, const char* target, bool forced, bool completes,
+                DisplayOp display = DisplayOp::Report);
   void fire(const Timer& timer);
   Step refused_line(uint32_t now_ms);
   Step parse_line(size_t length, uint32_t now_ms);

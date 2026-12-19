@@ -14,3 +14,19 @@
 - 使用 ArduinoJson 7.4.3 的头文件，以 C++17 编译 `src/board/board.cpp` 和 `test/sim_main.cpp`。给生成的模拟器传 `--check-output-queues` 可检查输出队列，也可输入 JSONL 模拟操作。模拟器不产生真实 USB 输入。
 
 记录结果时区分：桌面模拟、ESP32-S3 整板编译、实际连接、USB 输入以及人工接管。前一项通过不代表后一项通过。
+
+### On-device status
+
+The screen uses larger text and shows the most recent USB report that the host
+acknowledged at the USB transport layer: keyboard press/release (HID usage
+number), mouse button press/release, movement, or wheel. A timed tap or click
+shows as such only after its own release report completes at the USB layer; its
+initial press leaves the previous entry on screen. `Op -` means none has
+completed since boot. Input queued, refused, or unsuccessful does not replace
+this status. An automatic release still counts as an actual output; this
+display does not say that any application acted on the report.
+
+Link, epoch, held input count (`H`), pending USB output count (`Q`), and stop
+reason remain visible. The bottom `Log` line keeps the latest diagnostic
+separate from completed operations. The red latch still requires holding G0 for two seconds
+to reset; networking cannot clear it.

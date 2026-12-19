@@ -65,7 +65,7 @@ uint32_t ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
 adv::WireQueue g_wire;
 adv::HidQueue g_hid;
-char g_last[48] = "boot";    // the last thing that happened, for the screen
+char g_last[48] = "boot";    // written and shown by the network task
 char g_session[65] = {0};    // the session of the current link, for the log
 SemaphoreHandle_t g_board_mutex;
 bool g_usb_ready = false;  // the HID task has confirmed a neutral report on both collections
@@ -323,6 +323,42 @@ bool send_report(const adv::Report& report) {
   return false;
 }
 
+// Only updated after send_report succeeds; both tasks hold the board mutex.
+char g_last_op[20] = "-";
+void remember_report(const adv::Report& report) {
+  switch (report.display) {
+    case adv::DisplayOp::Deferred: return;
+    case adv::DisplayOp::Tap: {
+      const unsigned key = key_usage(report.target);
+      if (key == 40) snprintf(g_last_op, sizeof(g_last_op), "Tap Enter");
+      else snprintf(g_last_op, sizeof(g_last_op), "Tap key %u", key);
+      return;
+    }
+    case adv::DisplayOp::Click:
+      snprintf(g_last_op, sizeof(g_last_op), "Click %s", report.target + 6);
+      return;
+    case adv::DisplayOp::Report: break;
+  }
+  switch (report.kind) {
+    case adv::ReportKind::KeyDown:
+    case adv::ReportKind::KeyUp:
+      snprintf(g_last_op, sizeof(g_last_op), "Key %u %s",
+               unsigned(key_usage(report.target)), report.kind == adv::ReportKind::KeyDown ? "down" : "up");
+      break;
+    case adv::ReportKind::MouseDown:
+    case adv::ReportKind::MouseUp:
+      snprintf(g_last_op, sizeof(g_last_op), "%s %s", report.target + 6,
+               report.kind == adv::ReportKind::MouseDown ? "down" : "up");
+      break;
+    case adv::ReportKind::MouseMove:
+      snprintf(g_last_op, sizeof(g_last_op), "Move %d,%d", int(report.dx), int(report.dy));
+      break;
+    case adv::ReportKind::MouseWheel:
+      snprintf(g_last_op, sizeof(g_last_op), "Wheel %d", int(report.steps));
+      break;
+  }
+}
+
 // Call with the board mutex held. An unknown release is never reported as stopped.
 void lose_usb_output(uint32_t now_ms) {
   g_usb_ready = false;
@@ -362,8 +398,12 @@ void hid_task(void*) {
     } else if (pending) {
       bool confirmed = send_report(report);
       xSemaphoreTake(g_board_mutex, portMAX_DELAY);
-      if (confirmed) g_hid.confirmed++;
-      else g_hid.failed = true;
+      if (confirmed) {
+        g_hid.confirmed++;
+        remember_report(report);
+      } else {
+        g_hid.failed = true;
+      }
       xSemaphoreGive(g_board_mutex);
     }
     esp_task_wdt_reset();
@@ -453,7 +493,8 @@ void net_task(void*) {
       status.held = g_board.held_count();
       status.hid_pending = g_hid.submitted - g_hid.confirmed;
       status.usb_mounted = static_cast<bool>(USB);
-      status.last = g_last;
+      status.last_log = g_last;
+      memcpy(status.last_op, g_last_op, sizeof(status.last_op));
       xSemaphoreGive(g_board_mutex);
       show_status(status);  // the strings live on until here
     }

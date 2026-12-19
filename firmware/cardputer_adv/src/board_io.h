@@ -14,7 +14,8 @@ struct Status {
   size_t held;
   size_t hid_pending;       // reports still waiting for the USB host, and those that were dropped
   bool usb_mounted;
-  const char* last;         // the last thing that happened
+  const char* last_log;    // display-only diagnostic from the network task
+  char last_op[20];         // most recent confirmed USB report, or "-"
 };
 
 void board_begin();
